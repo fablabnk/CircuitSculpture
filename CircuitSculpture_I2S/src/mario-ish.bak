@@ -1,0 +1,143 @@
+#include <Arduino.h>
+#include <I2S.h>
+#include <Adafruit_NeoPixel.h>
+
+I2S i2s(OUTPUT);
+Adafruit_NeoPixel pixel(1, 16, NEO_GRB + NEO_KHZ800);
+
+float melody[] = {659.25, 659.25, 0, 659.25, 0, 523.25, 659.25, 0, 783.99, 0, 392.00, 0};
+int noteIdx = 0;
+int oct = 0;
+unsigned long lastT = 0;
+
+float cPh = 0, mPh = 0;
+float currentBaseFreq = 0;
+float env = 0;
+
+void setup() {
+    pixel.begin();
+    i2s.setDATA(2);
+    if (!i2s.begin(44100)) while(1); 
+}
+
+void loop() {
+    unsigned long now = millis();
+
+    // 1. SEQUENCER: Pick the actual frequency
+    if (now - lastT > 150) {
+        lastT = now;
+        float b = melody[noteIdx];
+        if (b > 0) {
+            float m[] = {0.5f, 1.0f, 2.0f, 4.0f};
+            currentBaseFreq = b * m[oct % 4];
+            env = 1.0f;
+            // We don't reset phase to 0 here anymore; 
+            // letting it flow prevents "clicks" and keeps the pitch change smooth.
+        } else {
+            currentBaseFreq = 0;
+        }
+        if (++noteIdx >= 12) { noteIdx = 0; oct++; }
+    }
+
+    // 2. AUDIO ENGINE: Calculating the actual sound wave
+    int space = i2s.availableForWrite();
+    for (int i = 0; i < space; i++) {
+        if (currentBaseFreq > 20.0f) {
+            env *= 0.9997f; // Decay the "pluck"
+
+            // MODULATOR: Changes the timbre (The "Thickness")
+            // We use a fixed ratio of 2.0 (one octave up) for the modulation
+            float modFreq = currentBaseFreq * 2.0f;
+            mPh += (modFreq / 44100.0f) * TWO_PI;
+            if (mPh >= TWO_PI) mPh -= TWO_PI;
+            
+            // How much the modulator "wobbles" the carrier
+            float modIndex = 2.0f; 
+            float modValue = sin(mPh) * modIndex;
+
+            // CARRIER: This is the actual pitch you hear
+            // The modulation is added directly to the phase to create FM
+            cPh += (currentBaseFreq / 44100.0f) * TWO_PI;
+            if (cPh >= TWO_PI) cPh -= TWO_PI;
+            
+            // Final Waveform: sin(CarrierPhase + ModulatorOutput)
+            float sample = sin(cPh + modValue) * env;
+            
+            i2s.write((int16_t)(sample * 24000.0f)); 
+        } else {
+            i2s.write((int16_t)0); 
+        }#include <Arduino.h>
+#include <I2S.h>
+#include <Adafruit_NeoPixel.h>
+
+I2S i2s(OUTPUT);
+Adafruit_NeoPixel pixel(1, 16, NEO_GRB + NEO_KHZ800);
+
+float melody[] = {659.25, 659.25, 0, 659.25, 0, 523.25, 659.25, 0, 783.99, 0, 392.00, 0};
+int noteIdx = 0;
+int oct = 0;
+unsigned long lastT = 0;
+
+float cPh = 0, mPh = 0;
+float cFr = 0, env = 0;
+
+void setup() {
+    pixel.begin();
+    i2s.setDATA(2);
+    i2s.begin(44100);
+}
+
+void loop() {
+    unsigned long now = millis();
+
+    // 1. Fast Sequencer
+    if (now - lastT > 150) {
+        lastT = now;
+        float b = melody[noteIdx];
+        if (b > 0) {
+            float m[] = {0.5f, 1.0f, 2.0f, 4.0f};
+            cFr = b * m[oct % 4];
+            env = 1.0f;
+            // Phase Reset for "Thick" impact
+            cPh = 0; 
+            mPh = 0;
+        } else {
+            cFr = 0;
+        }
+        if (++noteIdx >= 12) { noteIdx = 0; oct++; }
+    }
+
+    // 2. Audio Engine
+    int space = i2s.availableForWrite();
+    for (int i = 0; i < space; i++) {
+        if (cFr > 20.0f) {
+            env *= 0.9997f; // Decay pluck
+
+            // Modulator (Ratio 2:1 for "brassy" square feel)
+            mPh += (cFr * 2.0f) / 44100.0f;
+            if (mPh >= 1.0f) mPh -= 1.0f;
+            float mod = sin(mPh * TWO_PI) * 3.0f; // Index of 3.0
+
+            // Carrier with Phase Modulation
+            cPh += (cFr / 44100.0f);
+            if (cPh >= 1.0f) cPh -= 1.0f;
+            
+            // The magic: we add modulation to the lookup phase
+            float sample = sin((cPh + mod * (cFr/44100.0f)) * TWO_PI) * env;
+            i2s.write((int16_t)(sample * 18000.0f));
+        } else {
+            i2s.write((int16_t)0);
+        }
+    }
+
+    // 3. Heartbeat (Linked to Note Volume)
+    pixel.setPixelColor(0, pixel.ColorHSV(oct * 8000, 255, (uint8_t)(env * 120)));
+    pixel.show();
+}
+    }
+
+    // 3. VISUALS: NeoPixel intensity reflects the "pluck"
+    uint8_t br = (uint8_t)(env * 150);
+    pixel.setPixelColor(0, pixel.ColorHSV(oct * 8000, 255, br));
+    pixel.show();
+}

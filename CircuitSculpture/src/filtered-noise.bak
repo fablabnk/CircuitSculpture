@@ -1,0 +1,70 @@
+#include <Arduino.h>
+#include <I2S.h>
+#include <Adafruit_NeoPixel.h>
+
+I2S i2s(OUTPUT);
+Adafruit_NeoPixel pixel(1, 16, NEO_GRB + NEO_KHZ800);
+
+// --- Filter States ---
+float low = 0, band = 0;
+float f_current = 0.05f;
+float f_target = 0.05f;
+unsigned long lastSwitch = 0;
+
+// --- Heartbeat State ---
+float heartbeatPhase = 0;
+
+void setup() {
+    pixel.begin();
+    i2s.setDATA(2);
+    // Standard PDM/I2S initialization
+    if (!i2s.begin(44100)) {
+        while (1); // Halt if I2S fails
+    }
+}
+
+void loop() {
+    // 1. Randomize Target Frequency every 2 seconds
+    if (millis() - lastSwitch > 2000) {
+        // Range: 0.02 (low moan) to 0.12 (high whistle)
+        f_target = 0.02f + ((float)random(100) / 1000.0f);
+        lastSwitch = millis();
+    }
+
+    // 2. Slew/Glide (Movement speed)
+    f_current += (f_target - f_current) * 0.0002f;
+
+    // 3. Audio Processing (High-Resonance Bandpass)
+    while (i2s.availableForWrite()) {
+        // Input noise scaled down to prevent clipping
+        float input = (float)(random(8000) - 4000);
+        
+        // Lower q = sharper whistle. 0.02 is very tonal.
+        float q = 0.025f; 
+
+        // State Variable Filter logic
+        low  = low + f_current * band;
+        float high = input - low - q * band;
+        band = f_current * high + band;
+
+        // Gain boost: 'band' is the whistling part
+        float output = band * 35.0f;
+
+        int16_t sample = (int16_t)constrain(output, -32000, 32000);
+        i2s.write(sample);
+    }
+
+    // 4. Multi-color Heartbeat Logic
+    // Brightness breathes via Sine wave
+    heartbeatPhase += 0.02f; 
+    if (heartbeatPhase > TWO_PI) heartbeatPhase = 0;
+    float brightness = (sin(heartbeatPhase) + 1.0f) / 2.0f; // 0.0 to 1.0
+
+    // Map Frequency (0.02 to 0.12) to Hue (0 to 65535)
+    // 0 = Red, 43690 = Blue
+    uint16_t hue = map(f_current * 1000, 20, 120, 0, 45000);
+    
+    // Set color: HSV(Hue, Saturation, Value)
+    pixel.setPixelColor(0, pixel.ColorHSV(hue, 255, (uint8_t)(brightness * 100)));
+    pixel.show();
+}
